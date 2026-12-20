@@ -1,5 +1,6 @@
 pycaret==3.3.2
 mlflow==2.12.2
+SQLAlchemy==2.0.36
 Flask==3.0.3
 requests==2.32.4
 numpy==1.26.4
