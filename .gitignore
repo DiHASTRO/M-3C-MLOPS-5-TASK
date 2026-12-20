@@ -1,0 +1,14 @@
+.venv*/
+.airflow/
+__pycache__/
+*.pyc
+.env
+*.db*
+*.log
+mlruns/
+data/
+models/
+logs/
+reports/
+.DS_Store
+.vscode/
