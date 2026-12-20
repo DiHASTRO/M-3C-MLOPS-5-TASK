@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Переобучение классификатора цифр</title>
+<style>
+  * { box-sizing: border-box }
+  html { scroll-snap-type: y mandatory }
+  body { margin: 0; font: clamp(17px, 2.1vw, 36px)/1.4 "Segoe UI", Arial, sans-serif;
+         color: #172f46; font-variant-numeric: tabular-nums }
+  section { min-height: 100vh; display: flex; flex-direction: column; justify-content: center;
+            padding: 5vh 9vw; scroll-snap-align: start }
+  h1, h2 { line-height: 1.12; color: #005b94; margin: 0 0 .45em; letter-spacing: -.025em }
+  h1 { font-size: 2.7em }
+  h2 { font-size: 1.85em }
+  p { max-width: 46em; margin: .4em 0 }
+  section:first-child { background: #0c3658; color: #e0f1fc }
+  section:first-child h1 { color: white }
+  strong { color: #00705c }
+  table { width: 100%; font-size: .9em; border-collapse: collapse; margin: .5em 0 }
+  th, td { padding: .3em 0; text-align: right; border-bottom: 1px solid #c3d4de }
+  th:first-child, td:first-child { text-align: left }
+  th { color: #005b94 }
+  small { font-size: .74em; margin-top: 1em; color: #436176 }
+  @page { size: 13.333in 7.5in; margin: 0 }
+  @media print {
+    body { font-size: 24px }
+    section { height: 7.5in; min-height: 0; break-after: page }
+    section:first-child, section:first-child h1 { background: white; color: #0c3658 }
+    section:last-child { break-after: auto }
+  }
+</style>
+<section>
+  <h1>Переобучение модели<br>для распознавания цифр</h1>
+  <p>Как сдвиг скана на один пиксель повлиял на распознавание троек и восьмёрок</p>
+  <p>{% if candidate %}A/B-тест через Flask{% else %}Контрольный A/B-тест без сервисов{% endif %}</p>
+</section>
+<section>
+  <h2>Смена сканера</h2>
+  <p>В наборе Digits есть 357 изображений троек и восьмёрок размером 8 × 8.
+     В новых сканах цифра смещена на один столбец вправо. Левый столбец заполнен нулями.</p>
+  <table>
+    <tr><th>Выборка</th><th>Сканер</th><th>Изображений</th></tr>
+    <tr><td>Обучение A</td><td>Старый</td><td>100</td></tr>
+    <tr><td>Обучение B</td><td>Новый</td><td>117</td></tr>
+    <tr><td>Проверка A/B</td><td>Новый</td><td>140</td></tr>
+  </table>
+  <small>Источник данных — sklearn.datasets.load_digits. Сдвиг смоделирован после разделения выборок.</small>
+</section>
+<section>
+  <h2>Когда запускается переобучение</h2>
+  <p>Airflow сравнивает распределения яркости каждого пикселя по критерию Колмогорова — Смирнова.
+     Максимальная статистика D равна <strong>{{ "%.3f"|format(ks) }}</strong> при пороге {{ threshold }}.</p>
+  <p>При превышении порога PyCaret сравнивает четыре алгоритма по F1 на трёх разбиениях.
+     MLflow сохраняет эксперименты. Для перехода в Staging нужен F1 не ниже {{ min_f1 }}
+     на отложенной части новых данных.</p>
+  {% if candidate %}
+  <p>Победитель — <strong>{{ candidate.params.algorithm }}</strong>.
+     F1 на проверке составил {{ "%.3f"|format(candidate.metrics.validation_f1) }}.</p>
+  {% else %}
+  <p>В контрольном опыте алгоритм зафиксирован. Обе версии используют логистическую регрессию.
+     Это позволяет проверить эффект смены обучающей выборки отдельно от AutoML.</p>
+  {% endif %}
+</section>
+<section>
+  <h2>Качество на отложенных сканах</h2>
+  <p>Каждый скан получил один ID и попал только в одну группу. Положительный класс — восьмёрка.</p>
+  <table>
+    <tr><th>Метрика</th><th>A ({{ A.version }})</th><th>B ({{ B.version }})</th></tr>
+    <tr><td>Заявки</td><td>{{ A.n }}</td><td>{{ B.n }}</td></tr>
+    {% for key, label in [('accuracy','Accuracy'),('precision','Precision'),('recall','Recall'),('f1','F1'),('auc','ROC-AUC')] %}
+    <tr><td>{{ label }}</td><td>{{ "%.3f"|format(A[key]) }}</td><td>{{ "%.3f"|format(B[key]) }}</td></tr>
+    {% endfor %}
+  </table>
+  <small>В рабочем режиме Flask делит трафик по ID между Production и Staging. Долю B можно менять через POST /traffic.</small>
+</section>
+<section>
+  <h2>Что придётся исправить вручную</h2>
+  <table>
+    <tr><th>Факт и прогноз</th><th>A</th><th>B</th></tr>
+    <tr><td>Тройка распознана верно (TN)</td><td>{{ A.tn }}</td><td>{{ B.tn }}</td></tr>
+    <tr><td>Тройка принята за восьмёрку (FP)</td><td>{{ A.fp }}</td><td>{{ B.fp }}</td></tr>
+    <tr><td>Восьмёрка принята за тройку (FN)</td><td>{{ A.fn }}</td><td>{{ B.fn }}</td></tr>
+    <tr><td>Восьмёрка распознана верно (TP)</td><td>{{ A.tp }}</td><td>{{ B.tp }}</td></tr>
+    <tr><th>Всего ошибок</th><th>{{ A.errors }}</th><th>{{ B.errors }}</th></tr>
+  </table>
+  <p>Если каждую ошибку исправляет оператор, число исправлений на 100 сканов составит
+     <strong>{{ "%.1f"|format(100*A.errors/A.n) }}</strong> для A и
+     <strong>{{ "%.1f"|format(100*B.errors/B.n) }}</strong> для B.</p>
+</section>
+<section>
+  <h2>{% if winner %}B прошла проверку{% else %}В Production остаётся A{% endif %}</h2>
+  <p>Разница accuracy между B и A составила <strong>{{ "%+.1f"|format(delta) }} п. п.</strong>
+     {{ test }} для доли верных ответов, p = {{ "%.4g"|format(p) }}.</p>
+  <p>Для замены A в каждой группе нужно хотя бы {{ min_group }} заявок.
+     У B должна быть выше accuracy при p &lt; {{ alpha }}, а recall не должен снижаться.</p>
+  <p>Средняя квадратичная ошибка вероятности восьмёрки составила
+     {{ "%.4f"|format(A.loss) }} у A и {{ "%.4f"|format(B.loss) }} у B.
+     {% if p_loss is not none %}Для дополнительного t-теста Уэлча p = {{ "%.4g"|format(p_loss) }}.
+     {% else %}В обеих группах ошибки постоянны, t-тест неприменим.{% endif %}</p>
+  <small>{% if candidate %}Решение относится к указанной паре версий. Смена стадии выполняется отдельной командой.
+  {% else %}Результат относится к двум логистическим регрессиям. Для смены версии в MLflow нужен отдельный тест кандидата из Staging.{% endif %}</small>
+</section>
+<script>
+  const pages = Array.from(document.querySelectorAll("section"));
+  document.addEventListener("keydown", event => {
+    const next = ["ArrowRight", "ArrowDown", "PageDown", " "].includes(event.key);
+    if (!next && !["ArrowLeft", "ArrowUp", "PageUp"].includes(event.key)) return;
+    event.preventDefault();
+    const current = pages.findIndex(page => page.getBoundingClientRect().bottom > innerHeight / 2);
+    const target = pages[current + (next ? 1 : -1)];
+    if (target) target.scrollIntoView();
+  });
+</script>
+</html>
